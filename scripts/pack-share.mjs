@@ -2,10 +2,11 @@
 // 只按白名单复制，不带本机的 .env、providers.local.json、data/（画布、日志、录音转写）。
 // 用法：npm run pack:share [-- --out <目录>] [-- --target mac|win]。macOS 默认打两版，Windows 默认打 Windows 版。
 import { execFileSync, execSync } from "node:child_process";
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
+import { copyTree } from "./copy-tree.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const outArg = process.argv.indexOf("--out");
@@ -55,8 +56,7 @@ function assemble(target, spec) {
   const pkg = join(stage, NAME);
   mkdirSync(pkg);
   const copy = (from, to = from) => {
-    mkdirSync(dirname(join(pkg, to)), { recursive: true });
-    cpSync(join(root, from), join(pkg, to), { recursive: true });
+    copyTree(join(root, from), join(pkg, to));
   };
   for (const f of ["package.json", "index.js", "client.js", "server.mjs", "cordis.patch.yml", "icon.svg", "locale", "web"]) copy(`dsh-plugin/${f}`);
   copy("library");
@@ -78,6 +78,22 @@ function check(pkg) {
     }
   };
   walk(pkg);
+  const required = [
+    "dsh-plugin/server.mjs", "dsh-plugin/web/index.html", "dsh-plugin/locale/zh.json", "dsh-plugin/locale/en.json",
+    "dsh-plugin/web/excalidraw-assets/Virgil.woff2", "config/providers.json",
+    "library/00-教学画笔精选（合集）.excalidrawlib", "library/LICENSE",
+  ];
+  for (const file of required) {
+    if (!files.includes(file) || statSync(join(pkg, file)).size === 0) {
+      throw new Error(`安装包缺少必需文件：${file}`);
+    }
+  }
+  const html = readFileSync(join(pkg, "dsh-plugin/web/index.html"), "utf8");
+  const js = html.match(/<script[^>]+src="(\/assets\/[^"]+\.js)"/)?.[1];
+  const css = html.match(/<link[^>]+href="(\/assets\/[^"]+\.css)"/)?.[1];
+  if (![js, css].every((asset) => asset && files.includes("dsh-plugin/web" + asset))) {
+    throw new Error("安装包缺少画板首页引用的脚本或样式");
+  }
   const forbidden = files.filter((f) => /(^|\/)(\.env|providers\.local\.json|data\/|node_modules\/)/.test(f) || /\.(log|tmp)$/.test(f));
   if (forbidden.length) throw new Error(`安装包里混进了不该带的文件：${forbidden.join(", ")}`);
   const secretLike = files.filter((f) => /\.(json|js|mjs|txt|command|md|ps1|bat)$/.test(f))
