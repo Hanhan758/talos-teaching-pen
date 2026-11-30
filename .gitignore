@@ -1,0 +1,10 @@
+node_modules/
+dist/
+coverage/
+.env
+config/providers.local.json
+public/excalidraw-assets/
+public/excalidraw-assets-dev/
+data/
+dsh-plugin/web/
+dsh-plugin/server.mjs

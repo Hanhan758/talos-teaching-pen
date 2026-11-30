@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64" role="img" aria-label="Teaching Pen">
+  <rect x="1" y="1" width="62" height="62" rx="14" fill="#6965db"/>
+  <g fill="none" stroke="#ffffff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M16 44c6-10 12-14 18-12s4 10 12 6"/>
+    <path d="M38 14l12 12-16 16-14 2 2-14z"/>
+  </g>
+  <circle cx="50" cy="50" r="5" fill="#c9c6ff"/>
+</svg>

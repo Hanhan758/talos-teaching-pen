@@ -1,0 +1,5 @@
+{
+  "intent": { "provider": "rule" },
+  "drawing": { "provider": "none" },
+  "speech": { "provider": "web-speech" }
+}

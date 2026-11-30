@@ -1,0 +1,26 @@
+{
+  "name": "@talos/teaching-pen",
+  "version": "0.3.0",
+  "private": true,
+  "type": "module",
+  "description": "讲课用的语音白板：说「画板，画一匹马」，Excalidraw 画布实时画出可拖动的简笔画。",
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": ["index.js", "client.js", "server.mjs", "web", "cordis.patch.yml", "locale/*.json", "icon.svg"],
+  "dsh": {
+    "bundle": { "patch": "./cordis.patch.yml" },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-theme",
+        "@deepseek-ai/dsh-client-ui-layout",
+        "@deepseek-ai/dsh-client-ui-sidebar"
+      ]
+    }
+  }
+}

@@ -1,0 +1,150 @@
+name: Windows 兼容性检查
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: 安装锁定版本的依赖
+        env:
+          npm_config_registry: https://registry.npmjs.org/
+          npm_config_replace_registry_host: always
+        run: npm ci
+      - name: 运行单元测试
+        run: npm test
+      - name: 从源码构建 Windows 安装包
+        shell: cmd
+        run: npm.cmd run pack:share -- --target win --out "%RUNNER_TEMP%\windows-packages"
+      - name: 在中文路径中用 PowerShell 5.1 验证安装与卸载（模拟 DSH CLI）
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $archives = @(Get-ChildItem -LiteralPath "$env:RUNNER_TEMP\windows-packages" -Filter '*-Windows-*.zip')
+          if ($archives.Count -ne 1) { throw "预期构建一个 Windows ZIP，实际有 $($archives.Count) 个" }
+
+          $fixture = Join-Path $env:RUNNER_TEMP '教学画笔 兼容性测试'
+          $package = Join-Path $fixture 'TALOS教学画笔'
+          Expand-Archive -LiteralPath $archives[0].FullName -DestinationPath $fixture
+          foreach ($file in @('安装.bat', '卸载.bat', 'scripts\install.ps1', 'scripts\uninstall.ps1', 'dsh-plugin\server.mjs')) {
+            if (!(Test-Path -LiteralPath (Join-Path $package $file) -PathType Leaf)) { throw "缺少安装包文件 $file" }
+          }
+
+          # 从解压后的插件加载后端，验证 Windows 路径、构建产物和预置素材。
+          $env:TALOS_TEST_PACKAGE = $package
+          @'
+          import assert from 'node:assert/strict';
+          import { join } from 'node:path';
+          import { pathToFileURL } from 'node:url';
+          const root = process.env.TALOS_TEST_PACKAGE;
+          const entry = pathToFileURL(join(root, 'dsh-plugin', 'server.mjs'));
+          const { startTeachingPen } = await import(entry.href);
+          const pen = await startTeachingPen({ root, port: 0, staticDir: join(root, 'dsh-plugin', 'web'), env: {} });
+          try {
+            const html = await fetch(pen.url);
+            assert.equal(html.status, 200);
+            assert.match(await html.text(), /<div id="root">/);
+            const response = await fetch(pen.url + '/api/library');
+            assert.equal(response.status, 200);
+            assert.equal((await response.json()).libraryItems.length, 109);
+          } finally {
+            await pen.close();
+          }
+          '@ | node --input-type=module
+          if ($LASTEXITCODE -ne 0) { throw '安装包中的后端或画板资源验证失败' }
+
+          $env:TALOS_TEST_SCRIPTS = Join-Path $package 'scripts'
+          $mockBin = Join-Path $fixture '模拟 DSH\resources\runtime\cli\bin'
+          New-Item -ItemType Directory -Path $mockBin | Out-Null
+          $env:TALOS_TEST_NODE = (Get-Command node.exe).Source
+          $env:TALOS_TEST_RECORDER = Join-Path $fixture 'record.cjs'
+          $env:TALOS_TEST_CALLS = Join-Path $fixture 'calls.jsonl'
+          @'
+          const fs = require('node:fs');
+          const args = process.argv.slice(2);
+          fs.appendFileSync(process.env.TALOS_TEST_CALLS, JSON.stringify({args}) + '\n');
+          '@ | Set-Content -LiteralPath $env:TALOS_TEST_RECORDER -Encoding utf8NoBOM
+          @('@echo off', '"%TALOS_TEST_NODE%" "%TALOS_TEST_RECORDER%" %*', 'exit /b %errorlevel%') |
+            Set-Content -LiteralPath (Join-Path $mockBin 'dsh.cmd') -Encoding ascii
+          $env:PATH = "$mockBin;$env:PATH"
+
+          # 单独启动系统自带的 PowerShell 5.1。仅替换键盘输入，实际执行安装包中的脚本。
+          $driver = Join-Path $fixture 'exercise.ps1'
+          @'
+          $ErrorActionPreference = 'Stop'
+          if ($PSVersionTable.PSVersion.Major -ne 5 -or $PSVersionTable.PSVersion.Minor -ne 1) {
+            throw "预期 Windows PowerShell 5.1，实际为 $($PSVersionTable.PSVersion)"
+          }
+          foreach ($file in Get-ChildItem -LiteralPath $env:TALOS_TEST_SCRIPTS -Filter '*.ps1') {
+            $tokens = $null
+            $errors = $null
+            $null = [Management.Automation.Language.Parser]::ParseFile($file.FullName, [ref]$tokens, [ref]$errors)
+            if ($errors.Count) { throw "$($file.Name) 语法错误：$($errors[0].Message)" }
+          }
+          function global:Read-Host([string]$Prompt, [switch]$AsSecureString) {
+            if ($AsSecureString) { return (ConvertTo-SecureString 'ci-dummy-value' -AsPlainText -Force) }
+            if ($Prompt -match 'API Key.*\[y/N\]') { return $env:TALOS_TEST_REMOVE_KEY }
+            if ($Prompt -match '按回车关闭') { return '' }
+            [Console]::Error.WriteLine("遇到未覆盖的交互提示：$Prompt")
+            [Environment]::Exit(2)
+          }
+          & (Join-Path $env:TALOS_TEST_SCRIPTS $env:TALOS_TEST_ENTRY)
+          exit $LASTEXITCODE
+          '@ | Set-Content -LiteralPath $driver -Encoding utf8BOM
+
+          $config = Join-Path $package '.env'
+          @('KEEP_CONFIG=中文配置', 'DASHSCOPE_API_KEY=old-dummy-value') |
+            Set-Content -LiteralPath $config -Encoding utf8NoBOM
+          $data = New-Item -ItemType Directory -Path (Join-Path $package 'data\pages') -Force
+          $canvas = Join-Path $data.FullName 'lecture.json'
+          '{"title":"测试画布","elements":[]}' | Set-Content -LiteralPath $canvas -Encoding utf8NoBOM
+          $originalHash = (Get-FileHash -LiteralPath $canvas).Hash
+
+          function Verify-Config([bool]$keepKey) {
+            $lines = @(Get-Content -LiteralPath $config -Encoding utf8)
+            if ($lines -cnotcontains 'KEEP_CONFIG=中文配置') { throw '已有配置丢失' }
+            $keys = @($lines -match '^\s*DASHSCOPE_API_KEY\s*=')
+            if ($keepKey -and ($keys.Count -ne 1 -or $keys[0] -cne 'DASHSCOPE_API_KEY=ci-dummy-value')) {
+              throw '教学画笔的测试密钥未正确写入或保留'
+            }
+            if (!$keepKey -and $keys.Count) { throw '已选择移除的测试密钥仍然存在' }
+            if ((Get-FileHash -LiteralPath $canvas).Hash -ne $originalHash) { throw '测试画布已改变' }
+          }
+
+          $ps51 = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+          foreach ($answer in @('', 'y')) {
+            $env:TALOS_TEST_REMOVE_KEY = $answer
+            foreach ($entry in @('install.ps1', 'uninstall.ps1')) {
+              $env:TALOS_TEST_ENTRY = $entry
+              & $ps51 -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $driver
+              if ($LASTEXITCODE -ne 0) { throw "$entry 返回 $LASTEXITCODE" }
+              Verify-Config ($entry -eq 'install.ps1' -or $answer -eq '')
+            }
+          }
+
+          $calls = @(Get-Content -LiteralPath $env:TALOS_TEST_CALLS -Encoding utf8 | ForEach-Object { ConvertFrom-Json $_ })
+          if ($calls.Count -ne 4) { throw "预期两次安装和两次卸载，实际调用 $($calls.Count) 次" }
+          $link = 'link:' + (Join-Path $package 'dsh-plugin').Replace('\', '/')
+          for ($i = 0; $i -lt $calls.Count; $i++) {
+            $expected = if ($i % 2 -eq 0) { @('add', $link) } else { @('remove', '@talos/teaching-pen') }
+            $expected = @('plugin', '--profile', 'desktop') + $expected
+            $actual = $calls[$i].args
+            if ($actual.Length -ne $expected.Length -or ($actual -join '|') -cne ($expected -join '|')) {
+              throw "第 $($i + 1) 次 DSH 调用参数有误：$($actual -join ' ')"
+            }
+          }

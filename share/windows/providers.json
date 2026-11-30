@@ -1,0 +1,27 @@
+{
+  "intent": {
+    "provider": "llm",
+    "fallbackToRule": true,
+    "model": {
+      "adapter": "openai-compatible",
+      "baseUrl": "https://dashscope.aliyuncs.com/compatible-mode/v1",
+      "model": "qwen-plus",
+      "apiKey": { "env": "DASHSCOPE_API_KEY" }
+    }
+  },
+  "drawing": {
+    "provider": "llm",
+    "model": {
+      "adapter": "openai-compatible",
+      "baseUrl": "https://dashscope.aliyuncs.com/compatible-mode/v1",
+      "model": "qwen-plus",
+      "apiKey": { "env": "DASHSCOPE_API_KEY" }
+    }
+  },
+  "speech": {
+    "provider": "qwen-realtime",
+    "url": "wss://dashscope.aliyuncs.com/api-ws/v1/realtime?model=qwen3-asr-flash-realtime",
+    "transcriptionModel": "qwen3-asr-flash-realtime",
+    "apiKey": { "env": "DASHSCOPE_API_KEY" }
+  }
+}

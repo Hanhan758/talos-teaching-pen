@@ -1,0 +1,12 @@
+{
+  "intent": { "provider": "rule" },
+  "drawing": { "provider": "none" },
+  "speech": {
+    "provider": "qwen-realtime",
+    "workspaceId": "ws-xxxxxxxxxxxx",
+    "region": "cn-beijing",
+    "model": "qwen3.5-omni-flash-realtime",
+    "transcriptionModel": "qwen3-asr-flash-realtime",
+    "apiKey": { "env": "DASHSCOPE_API_KEY" }
+  }
+}

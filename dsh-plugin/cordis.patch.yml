@@ -1,0 +1,3 @@
+- insert:
+    - id: teaching-pen
+      name: '@talos/teaching-pen'

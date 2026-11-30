@@ -1,0 +1,15 @@
+{
+  "intent": {
+    "provider": "llm",
+    "fallbackToRule": true,
+    "model": { "adapter": "openai-compatible", "baseUrl": "http://127.0.0.1:11434/v1", "model": "qwen3:8b" }
+  },
+  "drawing": { "provider": "none" },
+  "speech": {
+    "provider": "openai-transcribe",
+    "baseUrl": "http://127.0.0.1:8080/v1",
+    "model": "whisper-large-v3",
+    "language": "zh",
+    "prompt": "画板，画一匹马。流程图：提问，检索，生成。"
+  }
+}

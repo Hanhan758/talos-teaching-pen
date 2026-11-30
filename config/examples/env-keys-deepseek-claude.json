@@ -1,0 +1,12 @@
+{
+  "intent": {
+    "provider": "llm",
+    "fallbackToRule": true,
+    "model": { "adapter": "openai-compatible", "baseUrl": "https://api.deepseek.com/v1", "model": "deepseek-chat", "apiKey": { "env": "DEEPSEEK_API_KEY" } }
+  },
+  "drawing": {
+    "provider": "llm",
+    "model": { "adapter": "anthropic", "model": "claude-haiku-5-5", "apiKey": { "env": "ANTHROPIC_API_KEY" } }
+  },
+  "speech": { "provider": "web-speech" }
+}
