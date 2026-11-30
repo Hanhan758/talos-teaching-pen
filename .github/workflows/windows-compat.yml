@@ -148,3 +148,89 @@ jobs:
               throw "第 $($i + 1) 次 DSH 调用参数有误：$($actual -join ' ')"
             }
           }
+      - name: 用官方 Windows 桌面版验证插件注册、宿主加载及移除
+        if: github.event_name == 'workflow_dispatch'
+        timeout-minutes: 18
+        run: |
+          $ErrorActionPreference = 'Stop'
+          # 版本、文件名和 SHA-512 来自 DeepSeek 官方 win-x64/stable.yml。
+          $version = '0.2.2-rc.5'
+          $url = "https://download.deepseek.com/dsh-desk/bin/win-x64/stable/deepseek-harness-$version-win-x64.exe"
+          $digest = 'fuoQRNZstCSpgmXpmrUrEtx4+dQ0VJg0zkBtMBFqP8E772upeG6Wx3aR+3D2mD57QGCqa+S7u8h5l1x1l6SxIg=='
+          $installer = Join-Path $env:RUNNER_TEMP 'dsh-desktop-installer.exe'
+          curl.exe --proto '=https' --location --proto-redir '=https' --max-redirs 4 --fail --silent --show-error --max-time 360 --output $installer $url
+          if ($LASTEXITCODE -ne 0) { throw "官方安装包下载失败：$LASTEXITCODE" }
+          $actualHash = (Get-FileHash -LiteralPath $installer -Algorithm SHA512).Hash
+          if ($actualHash -ne [Convert]::ToHexString([Convert]::FromBase64String($digest))) { throw '官方安装包 SHA-512 不符' }
+
+          $installDir = Join-Path $env:RUNNER_TEMP 'DeepSeekHarness'
+          $env:DSH_HOME = Join-Path $env:RUNNER_TEMP 'official-dsh-home'
+          $setup = Start-Process -FilePath $installer -ArgumentList "/S /D=$installDir" -PassThru
+          if (!$setup.WaitForExit(240000)) { throw '官方桌面安装程序超时' }
+          if ($setup.ExitCode -ne 0) { throw "官方桌面安装程序返回 $($setup.ExitCode)" }
+          $exe = Join-Path $installDir 'DeepSeek Harness.exe'
+          $cli = Join-Path $installDir 'resources\runtime\cli\bin\dsh.cmd'
+          $cliVersion = & $cli --version
+          if ($LASTEXITCODE -ne 0 -or ($cliVersion -join ' ') -notmatch [regex]::Escape($version)) {
+            throw "官方桌面 CLI 版本核对失败：$cliVersion"
+          }
+          Write-Host "已安装并核对官方 Windows x64 版本 $cliVersion"
+          "官方 Windows x64 安装包已通过 SHA-512 核对，桌面 CLI 版本 $cliVersion。" >> $env:GITHUB_STEP_SUMMARY
+
+          # 整个 runner 为一次性环境。关闭自己启动的欢迎窗口，限时退出后再操作 desktop profile。
+          function Close-TestDesktop($process) {
+            if (!$process -or $process.HasExited) { return }
+            $null = $process.CloseMainWindow()
+            if (!$process.WaitForExit(10000)) {
+              $process.Kill($true)
+              if (!$process.WaitForExit(10000)) { throw '测试桌面进程未退出' }
+            }
+          }
+          $desktop = Start-Process -FilePath $exe -PassThru
+          $manifest = Join-Path $env:DSH_HOME 'profiles\desktop\package.json'
+          try {
+            $deadline = [DateTime]::UtcNow.AddSeconds(100)
+            while (!(Test-Path -LiteralPath $manifest -PathType Leaf)) {
+              if ($desktop.HasExited -or [DateTime]::UtcNow -gt $deadline) {
+                throw '官方桌面首次启动未能初始化 desktop profile，无法继续真实注册验证'
+              }
+              Start-Sleep -Seconds 2
+            }
+          } finally { Close-TestDesktop $desktop }
+
+          $package = Join-Path $env:RUNNER_TEMP '教学画笔 兼容性测试\TALOS教学画笔'
+          $pluginId = '@talos/teaching-pen'
+          $link = 'link:' + (Join-Path $package 'dsh-plugin').Replace('\', '/')
+          if (Get-NetTCPConnection -State Listen -LocalPort 5336 -ErrorAction SilentlyContinue) { throw '启动前 5336 端口已占用' }
+          & $cli plugin --profile desktop add $link
+          if ($LASTEXITCODE -ne 0) { throw '真实 DSH 注册插件失败' }
+          try {
+            $installed = & $cli plugin --profile desktop list
+            if ($LASTEXITCODE -ne 0 -or ($installed -join ' ') -notmatch [regex]::Escape($pluginId)) {
+              throw '真实 DSH 插件清单未列出教学画笔'
+            }
+            '真实 DSH 已注册教学画笔，且 desktop 插件清单包含其包名。' >> $env:GITHUB_STEP_SUMMARY
+            $desktop = Start-Process -FilePath $exe -PassThru
+            try {
+              $homePage = $null
+              $deadline = [DateTime]::UtcNow.AddSeconds(100)
+              while (!$homePage -and !$desktop.HasExited -and [DateTime]::UtcNow -lt $deadline) {
+                try { $homePage = Invoke-WebRequest 'http://127.0.0.1:5336/' -NoProxy -TimeoutSec 3 }
+                catch { Start-Sleep -Seconds 2 }
+              }
+              if (!$homePage -or $homePage.Content -notmatch '<title>TALOS 教学画笔</title>') {
+                throw '宿主重新启动后未取得画板首页。桌面引导或其他启动条件仍需在 Windows 上核对。'
+              }
+              $library = Invoke-RestMethod 'http://127.0.0.1:5336/api/library' -NoProxy -TimeoutSec 8
+              if (!$library.libraryItems -or !$library.libraryItems[0].id) { throw '真实宿主上的素材接口未返回素材' }
+              "宿主重新启动后，已读取真实画板首页和 $($library.libraryItems.Count) 个素材。" >> $env:GITHUB_STEP_SUMMARY
+            } finally { Close-TestDesktop $desktop }
+          } finally {
+            & $cli plugin --profile desktop remove $pluginId
+            if ($LASTEXITCODE -ne 0) { throw '真实 DSH 移除教学画笔失败' }
+            $remaining = & $cli plugin --profile desktop list
+            if ($LASTEXITCODE -ne 0 -or ($remaining -join ' ') -match [regex]::Escape($pluginId)) {
+              throw '卸载后的真实 DSH 插件清单核验失败'
+            }
+            '真实 DSH 已移除教学画笔，并复核卸载后的插件清单。' >> $env:GITHUB_STEP_SUMMARY
+          }
