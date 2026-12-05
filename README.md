@@ -1,3 +1,6 @@
+> [!IMPORTANT]
+> **本仓库已迁入合集仓库**：请访问 [talos-dsh-plugins/packages/teaching-pen](https://github.com/Hanhan758/talos-dsh-plugins/tree/main/packages/teaching-pen) 获取最新代码与更新。原仓库保留为只读归档以防历史链接失效。
+
 # TALOS 教学画笔
 
 DeepSeek Harness 的语音白板插件。上课时说「画板，画一台服务器」，再说「画板，在服务器右边画一个数据库」。画出的元素可以拖动、标注和连线，也可以直接在输入框里打字。
